@@ -335,9 +335,9 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		/* Only decrypt if current call is encrypted */
 		{ int _si=tms->cur_burst.is_traffic;
 		  tcs->ssi = (_si>0&&_si<64&&tms->ssi_idx[_si]>0) ? tms->ssi_idx[_si] : tms->ssi; }
+		int _burst_encr=(type4[2]<<1)|type4[3]; /* per-burst ENCR: Type-3 PDU bits 2-3, always unprotected */
 		{ int _idx=tms->cur_burst.is_traffic;
-		  int _ie=(_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr;
-			  if (tms->voice_encr==0) _ie=0; /* frame=ENCR:0 overrides stale UM state */
+		  int _ie=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
 		  if (_ie==0 && tms->ssi>0 && tms->ssi!=0xFFFFFF) {
 			/* ENCR:0 - zero keystream block, do NOT set decrypted (goes to 7380 only) */
 			int _zi; for(_zi=461;_zi<461+69;_zi++) block[_zi]=0;
@@ -440,7 +440,7 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
                 }
                 /* Send ALL frames to port+1 (telive-2: unencrypted monitor) */
                 { int _idx=tms->cur_burst.is_traffic;
-                  int _idx_encr=(_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr;
+                  int _idx_encr=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
                 if (tetra_hack_live_socket2 && _idx_encr==0 && tms->ssi > 0) {
                         sprintf(tmpstr,"TRA:%2.2x RX:%2.2x DECR:1\0",tms->cur_burst.is_traffic,tetra_hack_rxid);
                         memcpy(tmpstr+20,block,sizeof(block));
