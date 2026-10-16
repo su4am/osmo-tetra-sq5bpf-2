@@ -335,7 +335,8 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		/* Only decrypt if current call is encrypted */
 		{ int _si=tms->cur_burst.is_traffic;
 		  tcs->ssi = (_si>0&&_si<64&&tms->ssi_idx[_si]>0) ? tms->ssi_idx[_si] : tms->ssi; }
-		int _burst_encr=(type4[2]<<1)|type4[3]; /* per-burst ENCR: Type-3 PDU bits 2-3, always unprotected */
+		int _pdu_type=(type4[0]<<1)|type4[1]; /* MAC PDU type: 3=Type-3 voice, others=null/fill */
+		int _burst_encr=(_pdu_type==3)?((type4[2]<<1)|type4[3]):tms->voice_encr; /* ENCR only valid in Type-3 PDUs */
 		{ int _idx=tms->cur_burst.is_traffic;
 		  int _ie=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
 		  if (_ie==0 && tms->ssi>0 && tms->ssi!=0xFFFFFF) {
