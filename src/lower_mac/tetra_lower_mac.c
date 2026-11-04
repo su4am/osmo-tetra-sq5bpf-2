@@ -334,11 +334,13 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		/* Use encryption mode from call_recorder (telive D-SETUP ENCR field) */
 		/* Only decrypt if current call is encrypted */
 		{ int _si=tms->cur_burst.is_traffic;
-		  tcs->ssi = (_si>0&&_si<64&&tms->ssi_idx[_si]>0) ? tms->ssi_idx[_si] : tms->ssi; }
+		  tcs->ssi = (_si>0&&_si<64&&tms->ssi_idx[_si]>0) ? tms->ssi_idx[_si] : tms->ssi;
+		  fprintf(stderr,"[VFRAME] si=%d ssi_idx=%u tcs_ssi=%u\n",_si,(_si>0&&_si<64)?(unsigned)tms->ssi_idx[_si]:0u,(unsigned)tcs->ssi); }
 		int _pdu_type=(type4[0]<<1)|type4[1]; /* MAC PDU type: 3=Type-3 voice, others=null/fill */
 		int _burst_encr=(_pdu_type==3)?((type4[2]<<1)|type4[3]):tms->voice_encr; /* ENCR only valid in Type-3 PDUs */
 		{ int _idx=tms->cur_burst.is_traffic;
 		  int _ie=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
+		  fprintf(stderr,"[VFRAME] idx=%d ie=%d encr=%d ssi=%u\n",_idx,_ie,_burst_encr,(unsigned)tcs->ssi);
 		  if (_ie==0 && tms->ssi>0 && tms->ssi!=0xFFFFFF) {
 			/* ENCR:0 - zero keystream block, do NOT set decrypted (goes to 7380 only) */
 			int _zi; for(_zi=461;_zi<461+69;_zi++) block[_zi]=0;
@@ -361,6 +363,8 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 			block[l]=a;
 
 			decrypted=1;
+		  } else {
+			fprintf(stderr,"[VFRAME] NO_KEY si=%d ssi=%u\n",_idx,(unsigned)tcs->ssi);
 		  } }
 
 			/* for debugging, change the if(0) to whatever you want to dump --sq5bpf */
