@@ -184,6 +184,7 @@ static bool generate_keystream(struct tetra_crypto_state *tcs, struct tetra_key 
 	tb5(cn, la, cc, key->key, eck);
 
 	/* Generate keystream with required KSG */
+	fprintf(stderr, "[KSG] ssi=%u ksg=%d key_type=%d\n", tcs->ssi, key->network_info->ksg_type, key->key_type);
 	switch (key->network_info->ksg_type) {
 	case KSG_TEA1:
 		if (key->key_type==KEYTYPE_SHORT32) {
@@ -323,16 +324,20 @@ bool get_voice_keystream(struct tetra_crypto_state *tcs, struct tetra_tdma_time 
 		}
 	}
 	/* Pass 2: broadcast keys in file order (fallback) */
-	for (int pass = 0; pass < 2; pass++) {
+	for (int pass = 0; pass < 3; pass++) {
 		for (int i = 0; i < tcdb->num_keys; i++) {
 			struct tetra_key *key = &tcdb->keys[i];
-			if (key->mcc != tcs->mcc || key->mnc != tcs->mnc || key->key_num != tcs->cck_id)
+			/* pass=0: require CCK_ID match; pass=1 (broadcast fallback): MCC+MNC only --
+			 * CCK may have rotated since key was captured, treat broadcast as universal */
+			if (key->mcc != tcs->mcc || key->mnc != tcs->mnc)
+				continue;
+			if (pass == 0 && key->key_num != tcs->cck_id)
 				continue;
 			if (key->key_type != KEYTYPE_CCK_SCK && key->key_type != KEYTYPE_SHORT32)
 				continue;
-			if (pass == 0 && key->addr == 0) continue; /* skip broadcast in pass 0 */
-			if (pass == 0 && key->addr != tcs->ssi) continue; /* wrong SSI */
-			if (pass == 1 && key->addr != 0) continue; /* skip SSI-specific in pass 1 */
+			if (pass <= 1 && key->addr == 0) continue; /* skip broadcast in pass 0,1 */
+			if (pass <= 1 && key->addr != tcs->ssi) continue; /* wrong SSI in pass 0,1 */
+			if (pass == 2 && key->addr != 0) continue; /* skip SSI-specific in pass 2 */
 			if (generate_keystream(tcs, key, tdma_time, ks_num_bits, ks))
 				return true;
 		}

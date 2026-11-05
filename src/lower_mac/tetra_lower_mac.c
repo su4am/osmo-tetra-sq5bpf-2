@@ -339,9 +339,10 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		int _pdu_type=(type4[0]<<1)|type4[1]; /* MAC PDU type: 3=Type-3 voice, others=null/fill */
 		int _burst_encr=(_pdu_type==3)?((type4[2]<<1)|type4[3]):tms->voice_encr; /* ENCR only valid in Type-3 PDUs */
 		{ int _idx=tms->cur_burst.is_traffic;
+		  if (_idx>0&&_idx<64&&_burst_encr>0) tms->voice_encr_idx[_idx]=_burst_encr;
 		  int _ie=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
 		  fprintf(stderr,"[VFRAME] idx=%d ie=%d encr=%d ssi=%u\n",_idx,_ie,_burst_encr,(unsigned)tcs->ssi);
-		  if (_ie==0 && tms->ssi>0 && tms->ssi!=0xFFFFFF) {
+		  if ((_idx>0&&_idx<64?tms->voice_encr_idx[_idx]:tms->voice_encr)==0 && tcs->ssi>0 && tcs->ssi!=0xFFFFFF) {
 			/* ENCR:0 - zero keystream block, do NOT set decrypted (goes to 7380 only) */
 			int _zi; for(_zi=461;_zi<461+69;_zi++) block[_zi]=0;
 		  } else if (get_voice_keystream(tcs,&tcd->time,ks,ks_num_bits)) {
