@@ -478,10 +478,23 @@ int rx_tl_sdu(struct tetra_mac_state *tms, struct msgb *msg, unsigned int len)
 
 	printf("TL-SDU(%s): %s ", tetra_get_mle_pdisc_name(mle_pdisc),
 			osmo_ubit_dump(bits, len));
+	/* msgb_l1len()/l2len()/l3len() each OSMO_ASSERT() that their header
+	 * pointer is non-NULL. On the LLC defragmenter path (tllc_defrag_out)
+	 * the msgb only has l3h set, so calling them unconditionally aborts
+	 * tetra-rx (Assert failed msgb->l2h). Print -1 for any header that
+	 * isn't set instead. */
 	printf("\nSQ5BPF 1: msglen=%i len=%i l1len=%i l2len=%i l3len=%i diff1=%i\n",
-			msg->len, len, msgb_l1len(msg), msgb_l2len(msg), msgb_l3len(msg),msg->len - len);
+			msg->len, len,
+			msg->l1h ? (int)msgb_l1len(msg) : -1,
+			msg->l2h ? (int)msgb_l2len(msg) : -1,
+			msg->l3h ? (int)msgb_l3len(msg) : -1,
+			msg->len - len);
 	fflush(stdout);
-	if (msg->len = len) ok=0;
+	/* NB: was "if (msg->len = len)" — an assignment typo that clobbered
+	 * msg->len and forced ok=0 for every PDU, disabling all the CMCE
+	 * parsing below. Treat a length mismatch as the sanity-check failure
+	 * it was meant to be. */
+	if (msg->len != len) ok=0;
 
 	switch (mle_pdisc) {
 		case TMLE_PDISC_MM: {

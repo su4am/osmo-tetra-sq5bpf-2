@@ -120,6 +120,15 @@ int rx_tm_sdu(struct tetra_mac_state *tms, struct msgb *msg, unsigned int len)
 	struct tetra_llc_pdu lpp;
 	memset(&lpp, 0, sizeof(lpp));
 	tetra_llc_pdu_parse(&lpp, msg->l2h, len);
+
+	/* Parser couldn't find a TL-SDU (e.g. PDU too short / corrupted).
+	 * Drop it here instead of building a msgb with l3h == NULL, which
+	 * makes msgb_l3len() assert and kill tetra-rx. */
+	if (!lpp.tl_sdu) {
+		printf("TM-SDU(%s) dropped: no TL-SDU\n", tetra_get_llc_pdut_dec_name(lpp.pdu_type));
+		return len;
+	}
+
 	msg->l3h = lpp.tl_sdu;
 	msg->tail = msg->l3h + lpp.tl_sdu_len; // Strips off FCS (if present)
 	msg->len = msg->tail - msg->head;

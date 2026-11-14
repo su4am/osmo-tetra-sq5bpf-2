@@ -139,6 +139,11 @@ int tetra_llc_pdu_parse(struct tetra_llc_pdu *lpp, uint8_t *buf, int len)
 	/* Check length to prevent out of bounds reads */
 	if (len < tetra_llc_pdu_lengths[pdu_type]) {
 		printf("WARNING llc pdu too small to parse, needed %d\n", tetra_llc_pdu_lengths[pdu_type]);
+		/* Leave lpp in a valid state: tl_sdu must never be NULL, or the
+		 * caller ends up with msg->l3h == NULL and libosmocore's
+		 * msgb_l3len() hits OSMO_ASSERT(msgb->l3h) and aborts. */
+		lpp->pdu_type = TLLC_PDUT_DEC_UNKNOWN;
+		lpp->tl_sdu = cur;
 		lpp->tl_sdu_len = 0;
 		return len;
 	}
