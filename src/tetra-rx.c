@@ -198,6 +198,9 @@ int main(int argc, char **argv)
         tetra_hack_live_socket=0;
         tetra_hack_packet_counter=0;
 
+        /* IPC: key injection receiver socket */
+        int tetra_key_rx_socket = 0;
+
         if (getenv("TETRA_HACK_PORT")) {
                 tetra_hack_rxid=atoi(getenv("TETRA_HACK_RXID"));
         } else
@@ -223,6 +226,27 @@ int main(int argc, char **argv)
                 if (tetra_hack_live_socket<1) tetra_hack_live_socket=0;
         }
 
+        /* IPC: bind key injection listener if TETRA_KEY_PORT is set */
+        if (getenv("TETRA_KEY_PORT")) {
+                tetra_key_rx_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                if (tetra_key_rx_socket > 0) {
+                        struct sockaddr_in key_addr;
+                        memset(&key_addr, 0, sizeof(key_addr));
+                        key_addr.sin_family = AF_INET;
+                        key_addr.sin_addr.s_addr = INADDR_ANY;
+                        key_addr.sin_port = htons(atoi(getenv("TETRA_KEY_PORT")));
+                        if (bind(tetra_key_rx_socket, (struct sockaddr*)&key_addr, sizeof(key_addr)) < 0) {
+                                perror("IPC key_rx bind");
+                                close(tetra_key_rx_socket);
+                                tetra_key_rx_socket = 0;
+                        } else {
+                                int flags = fcntl(tetra_key_rx_socket, F_GETFL, 0);
+                                fcntl(tetra_key_rx_socket, F_SETFL, flags | O_NONBLOCK);
+                                fprintf(stderr, "IPC: key receiver bound on port %s\n", getenv("TETRA_KEY_PORT"));
+                        }
+                }
+        }
+
         tetra_hack_encoption=ENCOPTION_UNKNOWN;
         tetra_hack_seen_encryptions=0;
 
@@ -241,6 +265,51 @@ int main(int argc, char **argv)
 			update_current_cck(tms->tcs);
 			puts("tetra_crypto: keystore reloaded and CCK updated");
 		}
+		/* IPC: non-blocking check for inbound key packets */
+		if (tetra_key_rx_socket) {
+			char keybuf[512];
+			ssize_t klen = recv(tetra_key_rx_socket, keybuf, sizeof(keybuf)-1, 0);
+			if (klen > 0) {
+				keybuf[klen] = '\0';
+				if (strncmp(keybuf, "key ", 4) == 0) {
+					int _mcc, _mnc, _addr, _ktype, _knum;
+					uint32_t _kb[10];
+					int _c = sscanf(keybuf,
+						"key mcc %d mnc %d addr %d key_type %d key_num %d key %02X%02X%02X%02X%02X%02X%02X%02X%02X%02X",
+						&_mcc, &_mnc, &_addr, &_ktype, &_knum,
+						&_kb[0], &_kb[1], &_kb[2], &_kb[3], &_kb[4],
+						&_kb[5], &_kb[6], &_kb[7], &_kb[8], &_kb[9]);
+					if (_c == 15) {
+						struct tetra_netinfo *_ni = get_network_info(_mcc, _mnc);
+						if (_ni) {
+							int _i = tcdb->num_keys;
+							if (_i > 0 && (_i % TCDB_ALLOC_BLOCK_SIZE == 0))
+								tcdb->keys = talloc_realloc(NULL, tcdb->keys, struct tetra_key, _i + TCDB_ALLOC_BLOCK_SIZE);
+							tcdb->keys[_i].mcc = _mcc;
+							tcdb->keys[_i].mnc = _mnc;
+							tcdb->keys[_i].addr = _addr;
+							tcdb->keys[_i].key_type = _ktype;
+							tcdb->keys[_i].key_num = _knum;
+							tcdb->keys[_i].index = _i;
+							tcdb->keys[_i].network_info = _ni;
+							for (int _j = 0; _j < 10; _j++) tcdb->keys[_i].key[_j] = (uint8_t)_kb[_j];
+							tcdb->num_keys++;
+							if (g_keystore_path) {
+								FILE *_kf = fopen(g_keystore_path, "a");
+								if (_kf) { fprintf(_kf, "%s\n", keybuf); fclose(_kf); }
+							}
+							update_current_cck(tms->tcs);
+							fprintf(stderr, "IPC: key added addr=%d key_num=%d\n", _addr, _knum);
+						} else {
+							fprintf(stderr, "IPC: key rejected — no network info for mcc=%d mnc=%d\n", _mcc, _mnc);
+						}
+					} else {
+						fprintf(stderr, "IPC: key parse failed (%d/15 fields)\n", _c);
+					}
+				}
+			}
+		}
+
 		uint8_t buf[BUFLEN];
 		int len;
 

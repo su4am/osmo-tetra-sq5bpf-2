@@ -114,6 +114,9 @@ void tetra_crypto_state_init(struct tetra_crypto_state *tcs)
 void tetra_crypto_db_init(void)
 {
 	/* Initialize tetra_crypto_database */
+	/* Free old arrays to prevent leak on repeated reloads (SIGHUP / IPC) */
+	if (tcdb->keys) { talloc_free(tcdb->keys); tcdb->keys = NULL; }
+	if (tcdb->nets) { talloc_free(tcdb->nets); tcdb->nets = NULL; }
 	tcdb->num_keys = 0;
 	tcdb->num_nets = 0;
 	tcdb->keys = talloc_zero_array(NULL, struct tetra_key, TCDB_ALLOC_BLOCK_SIZE);
