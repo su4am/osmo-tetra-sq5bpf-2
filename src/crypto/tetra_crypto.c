@@ -44,6 +44,33 @@
 #include "tea3.h"
 #include "taa1.h"
 
+/* -----------------------------------------------------------------------
+ * Per-channel keydebug log
+ * Path: /tmp/keydebug_<TETRA_HACK_PORT>.log  (e.g. keydebug_7381.log)
+ * Falls back to /tmp/keydebug_unknown.log if env var not set.
+ * Opened lazily on first write so the env var is definitely set by then.
+ * ----------------------------------------------------------------------- */
+static FILE *_keydebug_fp = NULL;
+
+static FILE *keydebug_fp(void)
+{
+	if (_keydebug_fp)
+		return _keydebug_fp;
+	char path[64];
+	const char *port = getenv("TETRA_HACK_PORT");
+	snprintf(path, sizeof(path), "/tmp/keydebug_%s.log", port ? port : "unknown");
+	_keydebug_fp = fopen(path, "a");
+	return _keydebug_fp;
+}
+
+/* Write diagnostic line to BOTH stderr (existing behaviour) and the
+ * per-channel log file so tail -f /tmp/keydebug_7381.log works. */
+#define KDEBUG(fmt, ...) do { \
+	fprintf(stderr, fmt, ##__VA_ARGS__); \
+	FILE *_kf = keydebug_fp(); \
+	if (_kf) { fprintf(_kf, fmt, ##__VA_ARGS__); fflush(_kf); } \
+} while(0)
+
 
 struct tetra_crypto_database _tcdb, *tcdb = &_tcdb;
 
@@ -187,12 +214,12 @@ static bool generate_keystream(struct tetra_crypto_state *tcs, struct tetra_key 
 	tb5(cn, la, cc, key->key, eck);
 
 	/* Generate keystream with required KSG */
-	fprintf(stderr, "[KSG] ssi=%u ksg=%d key_type=%d\n", tcs->ssi, key->network_info->ksg_type, key->key_type);
+	KDEBUG("[KSG] ssi=%u ksg=%d key_type=%d\n", tcs->ssi, key->network_info->ksg_type, key->key_type);
 	switch (key->network_info->ksg_type) {
 	case KSG_TEA1:
 		if (key->key_type==KEYTYPE_SHORT32) {
 			uint32_t short_key=(key->key[0]<<24)+(key->key[1]<<16)+(key->key[2]<<8)+key->key[3];
-			printf("SQ5BPF: short key %8.8x\n",short_key);
+			KDEBUG("SQ5BPF: short key %8.8x\n",short_key);
 		tea1(iv, eck, num_bytes, ks_bytes,short_key);
 		} else {
 		tea1(iv, eck, num_bytes, ks_bytes,0);
@@ -262,7 +289,7 @@ bool decrypt_mac_element(struct tetra_crypto_state *tcs, struct tetra_tmvsap_pri
 	for (int i = 0; i < ct_len; i++)
 		ct_start[i] = ct_start[i] ^ ks[i + ks_skip_bits];
 
-	printf("tetra_crypto: addr %8d -> key %4d, time %5d/%s, tmpdu offset %d, decrypting %d bits\n",
+	KDEBUG("tetra_crypto: addr %8d -> key %4d, time %5d/%s, tmpdu offset %d, decrypting %d bits\n",
 		key->addr, key->index, tcs->hn, tetra_tdma_time_dump(tdma_time), tmpdu_offset, ct_len);
 
 	return true;
@@ -292,9 +319,10 @@ bool get_voice_keystream(struct tetra_crypto_state *tcs, struct tetra_tdma_time 
 		if (!_found) {
 			if (_nokey_cnt < 512)
 				_nokey_seen[_nokey_cnt++] = (uint32_t)tcs->ssi;
-			fprintf(stderr, "[NOKEY] SSI %u active on air -- no individual key in keyfile, GPU crack needed\n",
+			KDEBUG("[NOKEY] SSI %u active on air -- no individual key in keyfile, GPU crack needed\n",
 				(uint32_t)tcs->ssi);
 			fflush(stderr);
+			/* no_key_alert.txt stays SHARED — Gpu_recover.py monitors one file for all channels */
 			FILE *_af = fopen("/tmp/no_key_alert.txt", "a");
 			if (_af) {
 				fprintf(_af, "%u\n", (uint32_t)tcs->ssi);
@@ -373,7 +401,7 @@ bool decrypt_voice_timeslot(struct tetra_crypto_state *tcs, struct tetra_tdma_ti
 		type1_block[i + 139] = type1_block[i + 139] ^ ks[i + 137];
 	}
 
-	printf("tetra_crypto: addr %8d -> key %4d, time %5d/%s, decrypted voice\n",
+	KDEBUG("tetra_crypto: addr %8d -> key %4d, time %5d/%s, decrypted voice\n",
 		key->addr, key->index, tcs->hn, tetra_tdma_time_dump(tdma_time));
 	return true;
 }
@@ -542,7 +570,7 @@ void update_current_network(struct tetra_crypto_state *tcs, int mcc, int mnc)
 
 void update_current_cck(struct tetra_crypto_state *tcs)
 {
-	printf("\ntetra_crypto: update_current_cck invoked cck %d mcc %d mnc %d\n", tcs->cck_id, tcs->mcc, tcs->mnc);
+	KDEBUG("\ntetra_crypto: update_current_cck invoked cck %d mcc %d mnc %d\n", tcs->cck_id, tcs->mcc, tcs->mnc);
 	tcs->cck = 0;
 
 	for (int i = 0; i < tcdb->num_keys; i++) {
@@ -551,7 +579,7 @@ void update_current_cck(struct tetra_crypto_state *tcs)
 		if (key->mcc == tcs->mcc && key->mnc == tcs->mnc && key->key_num == tcs->cck_id) {
 			if ((key->key_type == KEYTYPE_CCK_SCK)||(key->key_type == KEYTYPE_SHORT32)) {
 				tcs->cck = key;
-				printf("tetra_crypto: Set new current_cck %d (type: full)\n", i);
+				KDEBUG("tetra_crypto: Set new current_cck %d (type: full)\n", i);
 				break;
 			}
 		}
