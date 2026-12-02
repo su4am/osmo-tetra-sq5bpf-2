@@ -448,7 +448,7 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
                 { int _idx=tms->cur_burst.is_traffic;
                   int _idx_encr=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
                 if (tetra_hack_live_socket2 && _idx_encr==0 && tms->ssi > 0) {
-                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x DECR:1\0",tms->cur_burst.is_traffic,tetra_hack_rxid);
+                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x DECR:0\0",tms->cur_burst.is_traffic,tetra_hack_rxid); /* B7fix: clear frames are not decrypted */
                         memcpy(tmpstr+20,block,sizeof(block));
                         sendto(tetra_hack_live_socket2, (char *)&tmpstr, sizeof(block)+20, 0, (struct sockaddr *)&tetra_hack_live_sockaddr2, tetra_hack_socklen);
 
