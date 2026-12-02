@@ -154,7 +154,6 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 	uint8_t type3dp[512*4];
 	uint8_t type3[512];
 	uint8_t type2[512];
-	int decrypted=0;
 
 	const struct tetra_blk_param *tbp = &tetra_blk_param[type];
 	struct tetra_mac_state *tms = priv;
@@ -327,65 +326,11 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		for (i = 0; i < 90; i++)
 			block[346+i] = type4[342+i] ? -127 : 127;
 
-		/* patch keystream into unused fifth block into the lower nibbles --sq5bpf */
-		/* this requires a patched tetra codec from here: https://github.com/sq5bpf/install-tetra-codec */
-		int ks_num_bits=2*137;
-		uint8_t ks[ks_num_bits];
-		/* Use encryption mode from call_recorder (telive D-SETUP ENCR field) */
-		/* Only decrypt if current call is encrypted */
-		{ int _si=tms->cur_burst.is_traffic;
-		  tcs->ssi = (_si>0&&_si<64&&tms->ssi_idx[_si]>0) ? tms->ssi_idx[_si] : tms->ssi;
-		  fprintf(stderr,"[VFRAME] si=%d ssi_idx=%u tcs_ssi=%u\n",_si,(_si>0&&_si<64)?(unsigned)tms->ssi_idx[_si]:0u,(unsigned)tcs->ssi); }
+		/* Track per-usage encryption mode from MAC PDU header --sq5bpf */
 		int _pdu_type=(type4[0]<<1)|type4[1]; /* MAC PDU type: 3=Type-3 voice, others=null/fill */
 		int _burst_encr=(_pdu_type==3)?((type4[2]<<1)|type4[3]):tms->voice_encr; /* ENCR only valid in Type-3 PDUs */
 		{ int _idx=tms->cur_burst.is_traffic;
-		  if (_idx>0&&_idx<64&&_burst_encr>0) tms->voice_encr_idx[_idx]=_burst_encr;
-		  int _ie=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
-		  fprintf(stderr,"[VFRAME] idx=%d ie=%d encr=%d ssi=%u\n",_idx,_ie,_burst_encr,(unsigned)tcs->ssi);
-		  if ((_idx>0&&_idx<64?tms->voice_encr_idx[_idx]:tms->voice_encr)==0) {
-			/* ENCR:0 - zero keystream block, do NOT set decrypted (goes to 7380 only) */
-			int _zi; for(_zi=461;_zi<461+69;_zi++) block[_zi]=0;
-		  } else if (get_voice_keystream(tcs,&tcd->time,ks,ks_num_bits)) {
-			uint16_t a;
-			int l=461;
-			a=0;
-			for (i=0;i<ks_num_bits;i++) {
-				if (i%4==0) {
-					if (i) {
-						block[l]=a;
-						l++;
-					}
-					a=0;
-				}
-				a=a<<1;
-				if (ks[i])  a|=1;
-			}
-			a=a<<2; /* ks_num_bits is not divisable by 4 so we fudge it --sq5bpf */
-			block[l]=a;
-
-			decrypted=1;
-		  } else {
-			fprintf(stderr,"[VFRAME] NO_KEY si=%d ssi=%u\n",_idx,(unsigned)tcs->ssi);
-		  } }
-
-			/* for debugging, change the if(0) to whatever you want to dump --sq5bpf */
-			if (0) {
-			char gg[4096];
-			sprintf(gg,"*** keystream:\n");
-			for (i=0;i<ks_num_bits;i++) {
-				char f[32];
-
-				if (i%16==0) {
-					if (i) strcat(gg,"\n");
-					sprintf(f,"%3i 0x%3.3x:  ",i,i);
-					strcat(gg,f);
-				}
-				sprintf(f," %x",ks[i]);
-				strcat(gg,f);
-			}
-			strcat(gg,"\n\n\n");
-			fprintf(stderr,"%s",gg);
-			}
+		  if (_idx>0&&_idx<64&&_burst_encr>0) tms->voice_encr_idx[_idx]=_burst_encr; }
 		/* dumpdir still inside is_traffic */
 		if (tms->dumpdir) {
 		/* Open per-call file based on active SSI from call_recorder */
@@ -435,23 +380,19 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 		fclose(f);
 		}
 
-                /* send voice frames - only when encrypted call active */
-                /* Send decrypted to port (telive-1: encrypted monitor) */
-                if (tetra_hack_live_socket && decrypted) {
-                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x DECR:%i\0",tms->cur_burst.is_traffic,tetra_hack_rxid,decrypted);
-                        memcpy(tmpstr+20,block,sizeof(block));
-
-                        sendto(tetra_hack_live_socket, (char *)&tmpstr, sizeof(block)+20, 0, (struct sockaddr *)&tetra_hack_live_sockaddr, tetra_hack_socklen);
-
+                /* send voice frames to telive --sq5bpf */
+                if (tetra_hack_live_socket) {
+                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x\0",tms->cur_burst.is_traffic,tetra_hack_rxid);
+                        memcpy(tmpstr+13,block,sizeof(block));
+                        sendto(tetra_hack_live_socket, (char *)&tmpstr, sizeof(block)+13, 0, (struct sockaddr *)&tetra_hack_live_sockaddr, tetra_hack_socklen);
                 }
-                /* Send ALL frames to port+1 (telive-2: unencrypted monitor) */
+                /* Send unencrypted frames to port+1 (telive-2: alldump monitor) --sq5bpf */
                 { int _idx=tms->cur_burst.is_traffic;
                   int _idx_encr=_burst_encr?((_idx>0&&_idx<64)?tms->voice_encr_idx[_idx]:tms->voice_encr):0;
                 if (tetra_hack_live_socket2 && _idx_encr==0 && tms->ssi > 0) {
-                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x DECR:0\0",tms->cur_burst.is_traffic,tetra_hack_rxid); /* B7fix: clear frames are not decrypted */
-                        memcpy(tmpstr+20,block,sizeof(block));
-                        sendto(tetra_hack_live_socket2, (char *)&tmpstr, sizeof(block)+20, 0, (struct sockaddr *)&tetra_hack_live_sockaddr2, tetra_hack_socklen);
-
+                        sprintf(tmpstr,"TRA:%2.2x RX:%2.2x\0",tms->cur_burst.is_traffic,tetra_hack_rxid);
+                        memcpy(tmpstr+13,block,sizeof(block));
+                        sendto(tetra_hack_live_socket2, (char *)&tmpstr, sizeof(block)+13, 0, (struct sockaddr *)&tetra_hack_live_sockaddr2, tetra_hack_socklen);
                 } }
 
 		goto out;
